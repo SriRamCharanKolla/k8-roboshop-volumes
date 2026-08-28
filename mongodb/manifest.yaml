@@ -1,0 +1,119 @@
+# ==============================================================================
+# ROBOSHOP STATEFUL DATABASE ARCHITECTURE: MONGODB
+# ==============================================================================
+# End-to-End Architectural Flow:
+# 1. StatefulSet vs Deployment:
+#    - Databases require stable network identities (e.g. mongodb-0, mongodb-1)
+#      and dedicated persistent storage per replica that survives restarts.
+#    - Deployments create random pod names (mongodb-7d9fb8-abcde) with shared PVCs,
+#      which causes data corruption for stateful databases.
+#
+# 2. Headless Service (`mongodb-headless` with `clusterIP: None`):
+#    - Required by StatefulSet (`spec.serviceName`).
+#    - Provides direct, individual DNS A-records for each pod:
+#      e.g. `mongodb-0.mongodb-headless.roboshop.svc.cluster.local:27017`
+#    - Enables internal replica set clustering and peer-to-peer database replication.
+#
+# 3. Dynamic Persistent Volume via `volumeClaimTemplates`:
+#    - Automatically creates a separate PersistentVolumeClaim (PVC) named `mongodb-mongodb-0`
+#      using the `roboshop-ebs` StorageClass.
+#    - Mounts the AWS EBS disk to `/data/db` (MongoDB's default data directory).
+#
+# 4. Standard ClusterIP Service (`mongodb`):
+#    - Serves as the single client entrypoint for microservices (Catalogue, User).
+#    - Routes client traffic on port 27017 to the active MongoDB Pod.
+# ==============================================================================
+
+# ==============================================================================
+# 1. HEADLESS SERVICE (Direct Pod-to-Pod DNS Identity Provider)
+# ==============================================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongodb-headless           # Headless service name matching StatefulSet's serviceName
+  namespace: roboshop              # Target project namespace
+  labels:
+    project: roboshop
+    tier: db
+    component: mongodb
+spec:
+  clusterIP: None                  # 'None' makes this a Headless Service (No single virtual IP is assigned)
+  selector:                        # Selects pods running MongoDB to populate SRV and DNS endpoints
+    project: roboshop
+    tier: db
+    component: mongodb
+  ports:
+  - protocol: TCP                  # Protocol used for database wire communications
+    port: 27017                    # Service port exposed for headless DNS resolution
+    targetPort: 27017              # MongoDB database port listening inside the container
+---
+# ==============================================================================
+# 2. STATEFULSET (Stable Workload Controller for Database Pods)
+# ==============================================================================
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mongodb                    # Generates deterministic Pod names: mongodb-0, mongodb-1, etc.
+  namespace: roboshop              # Target project namespace
+  labels: 
+    project: roboshop
+    tier: db
+    component: mongodb
+spec:
+  selector:
+    matchLabels:
+      project: roboshop            # StatefulSet selector to manage pods with matching labels
+      tier: db
+      component: mongodb
+  serviceName: "mongodb-headless"  # Links this StatefulSet to the Headless Service for network identity
+  replicas: 1                      # Desired number of MongoDB Pod replicas (starts mongodb-0)
+  
+  # Pod Template: Defines the MongoDB Container Specification
+  template:
+    metadata:
+      labels:
+        project: roboshop          # Labels applied to each Pod replica created by StatefulSet
+        tier: db
+        component: mongodb
+    spec:
+      containers:
+      - name: mongodb              # Container name
+        image: joindevops/mongodb:1.0.0  # Official custom pre-configured RoboShop MongoDB image
+        volumeMounts:
+        - name: mongodb            # References the volume claim template defined below
+          mountPath: /data/db      # MongoDB data storage directory inside container (ext4 filesystem)
+
+  # volumeClaimTemplates:
+  # Automatically creates a dedicated PVC for EACH Pod replica dynamically:
+  # Pod 'mongodb-0' gets PVC 'mongodb-mongodb-0' bound to a dedicated AWS EBS volume!
+  volumeClaimTemplates:
+  - metadata:
+      name: mongodb                # PVC name prefix (creates: <volumeName>-<podName>)
+    spec:
+      accessModes: [ "ReadWriteOnce" ]  # RWO: Dedicated block storage mounted to single node at a time
+      storageClassName: "roboshop-ebs"  # StorageClass defined in ebs-sc.yaml for dynamic EBS allocation
+      resources:
+        requests:
+          storage: 1Gi             # Requested disk size for MongoDB database files
+---
+# ==============================================================================
+# 3. CLIENT CLUSTERIP SERVICE (Unified Entrypoint for Backend Microservices)
+# ==============================================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongodb                    # Standard internal DNS name: 'mongodb.roboshop.svc.cluster.local'
+  namespace: roboshop              # Target project namespace
+  labels:
+    project: roboshop
+    tier: db
+    component: mongodb
+spec:
+  selector:                        # Directs microservice connections (Catalogue, User) to MongoDB Pods
+    project: roboshop
+    tier: db
+    component: mongodb
+  ports:
+  - protocol: TCP                  # Standard TCP communication
+    port: 27017                    # Service port accessed by backend services (e.g. mongodb://mongodb:27017/catalogue)
+    targetPort: 27017              # Container port where MongoDB process listens

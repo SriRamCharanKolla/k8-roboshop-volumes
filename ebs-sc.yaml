@@ -1,0 +1,26 @@
+# ==============================================================================
+# STORAGECLASS: DYNAMIC AWS EBS PROVISIONER (ROBOSHOP DATABASES)
+# ==============================================================================
+# Role: Cluster Administrator task (Cluster-Scoped).
+#
+# Concept & Purpose:
+# - Serves as the blueprint for dynamic AWS EBS volume creation.
+# - When stateful workloads (like MongoDB, MySQL, Redis) request persistent storage
+#   via a PersistentVolumeClaim (PVC), Kubernetes talks to the AWS EBS CSI driver
+#   to provision the underlying EBS disk on the fly.
+#
+# Key Configuration Parameters:
+# 1. volumeBindingMode: WaitForFirstConsumer
+#    - Crucial for AWS EBS: Delays EBS volume creation until the Pod is actually scheduled
+#      onto a worker node. This guarantees the EBS volume is created in the EXACT same
+#      Availability Zone (AZ) as the node, preventing multi-AZ attachment errors.
+# 2. reclaimPolicy: Retain
+#    - When a PVC is deleted, the underlying AWS EBS volume and data are KEPT (retained)
+#      in AWS to prevent accidental data loss for critical database storage.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: roboshop-ebs               # Unique StorageClass name referenced in PVCs
+provisioner: ebs.csi.aws.com       # AWS EBS Container Storage Interface (CSI) plugin
+volumeBindingMode: WaitForFirstConsumer  # Match volume creation to the Pod's target Availability Zone
+reclaimPolicy: Retain              # 'Retain' keeps the EBS disk upon PVC deletion; 'Delete' destroys it

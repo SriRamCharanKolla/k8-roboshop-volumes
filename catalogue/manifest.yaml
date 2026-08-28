@@ -1,0 +1,114 @@
+# ==============================================================================
+# ROBOSHOP MICROSERVICE ARCHITECTURE: CATALOGUE
+# ==============================================================================
+# End-to-End Architectural Flow:
+# 1. Stateless Microservice Architecture:
+#    - Catalogue is a Node.js microservice responsible for serving product categories and items.
+#    - Unlike databases, Catalogue is completely STATELESS, so it runs as a `Deployment`
+#      allowing easy horizontal auto-scaling (HPA) and zero-downtime rolling updates.
+#
+# 2. Configuration Decoupling (`ConfigMap`):
+#    - Decouples database connection strings from the container image.
+#    - Sets `MONGO: "true"` and points `MONGO_URL` to `mongodb://mongodb:27017/catalogue`.
+#    - The hostname `mongodb` resolves via CoreDNS to the MongoDB ClusterIP Service.
+#
+# 3. Health Checks & Resiliency (`readinessProbe` & `livenessProbe`):
+#    - Readiness Probe checks TCP port 8080 before routing live traffic through the Service.
+#    - Liveness Probe monitors HTTP `/health` to restart hung or crashed Node.js processes.
+#
+# 4. Networking (`ClusterIP Service`):
+#    - Exposes Catalogue internally on port 8080 (`catalogue.roboshop.svc.cluster.local`)
+#      so the Frontend Nginx reverse proxy and other services can query catalogue APIs.
+# ==============================================================================
+
+# ==============================================================================
+# 1. CONFIGMAP (Application Configuration & MongoDB Endpoint)
+# ==============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: catalogue                  # ConfigMap identifier referenced by Deployment
+  namespace: roboshop              # Target namespace
+  labels:
+    project: roboshop
+    tier: backend
+    component: catalogue
+data:
+  MONGO: "true"                    # Flags Node.js app to use MongoDB instead of mock memory store
+  # Points to the MongoDB ClusterIP Service in the roboshop namespace:
+  MONGO_URL: "mongodb://mongodb:27017/catalogue"
+---
+# ==============================================================================
+# 2. DEPLOYMENT (Stateless Workload Controller & Pod Lifecycle)
+# ==============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalogue                  # Deployment workload name
+  namespace: roboshop              # Target namespace
+  labels:
+    project: roboshop
+    tier: backend
+    component: catalogue
+spec:
+  replicas: 1                      # Desired number of pod replicas (scale up to 2+ for high availability)
+  selector:
+    matchLabels:
+      project: roboshop            # ReplicaSet selects and monitors pods with these labels
+      tier: backend
+      component: catalogue
+  template:
+    metadata:
+      labels:
+        project: roboshop          # Labels applied to each Pod instance created by this Deployment
+        tier: backend
+        component: catalogue
+    spec:
+      containers:
+      - name: catalogue            # Container name
+        image: ramcharankola2/catalogue:1.0.1  # Optimized multi-stage Docker image
+        imagePullPolicy: Always    # Always pulls latest image version to ensure fresh deployments
+        resources:
+          limits:
+            cpu: "100m"            # 0.1 vCPU hard limit cap
+            memory: "128Mi"        # 128 MB RAM hard limit cap (prevents OOM on node)
+          requests:
+            cpu: "100m"            # Minimum guaranteed CPU reserved on worker node
+            memory: "128Mi"        # Minimum guaranteed RAM reserved on worker node
+        readinessProbe:
+          tcpSocket:
+            port: 8080             # Checks if TCP port 8080 is open before adding pod to Service endpoints
+          failureThreshold: 2      # Marks pod unready after 2 consecutive probe failures
+          periodSeconds: 10        # Checks probe every 10 seconds
+          initialDelaySeconds: 15  # Waits 15s for Node.js startup and MongoDB connection initialization
+        livenessProbe:
+          httpGet:
+            path: /health          # Performs HTTP GET /health check
+            port: 8080             # Port where health endpoint is served
+          failureThreshold: 2      # Restarts container after 2 failed health checks
+          periodSeconds: 10        # Probes every 10 seconds
+        envFrom:
+        - configMapRef:
+            name: catalogue        # Injects MONGO & MONGO_URL as environment variables
+---
+# ==============================================================================
+# 3. SERVICE (Internal ClusterIP Networking & L4 Load Balancing)
+# ==============================================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalogue                  # Internal DNS name: 'catalogue.roboshop.svc.cluster.local'
+  namespace: roboshop              # Target namespace
+  labels:
+    project: roboshop
+    tier: backend
+    component: catalogue
+spec:
+  selector:
+    project: roboshop              # Routes incoming traffic to pods matching these labels
+    tier: backend
+    component: catalogue
+  ports:
+  - protocol: TCP                  # Connection-oriented reliable TCP transport
+    port: 8080                     # Service port exposed inside cluster
+    targetPort: 8080               # Port exposed by the Node.js container process

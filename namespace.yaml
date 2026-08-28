@@ -1,0 +1,16 @@
+# ==============================================================================
+# KUBERNETES NAMESPACE: ROBOSHOP MICROSERVICES WITH PERSISTENT VOLUMES
+# ==============================================================================
+# Concept & Purpose:
+# - A Namespace provides virtual cluster isolation for environments, teams, or projects.
+# - Scopes resources (Pods, Deployments, Services, ConfigMaps, Secrets, and PVCs).
+# - Note: StorageClasses (SC) and PersistentVolumes (PV) are cluster-scoped, but
+#   PersistentVolumeClaims (PVC) are namespace-scoped to this 'roboshop' namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: roboshop                   # Dedicated namespace for all RoboShop application resources
+  labels:
+    project: roboshop              # Project identifier
+    environment: dev               # Deployment environment tier (dev/qa/prod)
+    purpose: poc                   # Purpose of this deployment (Proof of Concept)
