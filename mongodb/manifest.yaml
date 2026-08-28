@@ -78,7 +78,7 @@ spec:
     spec:
       containers:
       - name: mongodb              # Container name
-        image: joindevops/mongodb:1.0.0  # Official custom pre-configured RoboShop MongoDB image
+        image: ramcharankola2/mongodb:1.0.0  # Official custom pre-configured RoboShop MongoDB image
         volumeMounts:
         - name: mongodb            # References the volume claim template defined below
           mountPath: /data/db      # MongoDB data storage directory inside container (ext4 filesystem)
